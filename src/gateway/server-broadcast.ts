@@ -54,8 +54,44 @@ function hasEventScope(client: GatewayWsClient, event: string): boolean {
   return required.some((scope) => scopes.includes(scope));
 }
 
+/**
+ * Derive a stable identity key for a client that persists across WebSocket
+ * reconnects.  The browser control UI keeps `lastSeq` across its built-in
+ * auto-reconnect, so the server must continue the sequence rather than
+ * restarting at 1 — otherwise the backward jump is silently ignored and
+ * events missed during the outage become invisible.
+ *
+ * Key composition: `client.id` (e.g. "openclaw-control-ui") is always
+ * present; `client.instanceId` disambiguates multiple tabs/windows of the
+ * same client type.  Falls back to the ephemeral `connId` when neither is
+ * available (nodes, CLI clients without instanceId).
+ */
+function seqKey(c: GatewayWsClient): string {
+  const inst = c.connect.client.instanceId;
+  return inst ? `${c.connect.client.id}::${inst}` : c.connId;
+}
+
 export function createGatewayBroadcaster(params: { clients: Set<GatewayWsClient> }) {
-  let seq = 0;
+  // Seq counters keyed by a stable client identity (survives reconnects).
+  // Incremented when an event is sent *or* intentionally dropped via
+  // dropIfSlow, so the client sees a seq gap and can trigger onGap.
+  // Only scope filtering (client never subscribed) skips without advancing seq.
+  const seqByIdentity = new Map<string, number>();
+
+  // Fast-path cache: avoids recomputing seqKey() on every iteration.
+  // Populated on first use per GatewayWsClient and auto-cleaned on GC.
+  const keyCache = new WeakMap<GatewayWsClient, string>();
+
+  function advanceSeq(c: GatewayWsClient): number {
+    let key = keyCache.get(c);
+    if (key === undefined) {
+      key = seqKey(c);
+      keyCache.set(c, key);
+    }
+    const next = (seqByIdentity.get(key) ?? 0) + 1;
+    seqByIdentity.set(key, next);
+    return next;
+  }
 
   const broadcastInternal = (
     event: string,
@@ -67,29 +103,15 @@ export function createGatewayBroadcaster(params: { clients: Set<GatewayWsClient>
       return;
     }
     const isTargeted = Boolean(targetConnIds);
-    const eventSeq = isTargeted ? undefined : ++seq;
-    const frame = JSON.stringify({
-      type: "event",
+    const baseFrame = {
+      type: "event" as const,
       event,
       payload,
-      seq: eventSeq,
       stateVersion: opts?.stateVersion,
-    });
-    if (shouldLogWs()) {
-      const logMeta: Record<string, unknown> = {
-        event,
-        seq: eventSeq ?? "targeted",
-        clients: params.clients.size,
-        targets: targetConnIds ? targetConnIds.size : undefined,
-        dropIfSlow: opts?.dropIfSlow,
-        presenceVersion: opts?.stateVersion?.presence,
-        healthVersion: opts?.stateVersion?.health,
-      };
-      if (event === "agent") {
-        Object.assign(logMeta, summarizeAgentEventForWsLog(payload));
-      }
-      logWs("out", "event", logMeta);
-    }
+    };
+    let minSeq = Infinity;
+    let maxSeq = -Infinity;
+    let clientsSent = 0;
     for (const c of params.clients) {
       if (targetConnIds && !targetConnIds.has(c.connId)) {
         continue;
@@ -99,6 +121,12 @@ export function createGatewayBroadcaster(params: { clients: Set<GatewayWsClient>
       }
       const slow = c.socket.bufferedAmount > MAX_BUFFERED_BYTES;
       if (slow && opts?.dropIfSlow) {
+        // Advance seq without sending so the client detects a gap via onGap.
+        // This is intentional: dropIfSlow events (e.g. exec.approval.requested)
+        // are stateful, and the UI relies on gap detection to surface stale state.
+        if (!isTargeted) {
+          advanceSeq(c);
+        }
         continue;
       }
       if (slow) {
@@ -109,11 +137,39 @@ export function createGatewayBroadcaster(params: { clients: Set<GatewayWsClient>
         }
         continue;
       }
+      // Assign per-client seq only for non-targeted (broadcast) events.
+      // Use a local variable + spread to avoid mutating a shared object,
+      // which would silently break if the loop body ever became async.
+      const clientSeq = !isTargeted ? advanceSeq(c) : undefined;
+      if (clientSeq !== undefined) {
+        minSeq = Math.min(minSeq, clientSeq);
+        maxSeq = Math.max(maxSeq, clientSeq);
+      }
+      clientsSent++;
       try {
-        c.socket.send(frame);
+        c.socket.send(JSON.stringify({ ...baseFrame, seq: clientSeq }));
       } catch {
         /* ignore */
       }
+    }
+    if (shouldLogWs()) {
+      const logMeta: Record<string, unknown> = {
+        event,
+        clients: params.clients.size,
+        clientsSent,
+        targets: targetConnIds ? targetConnIds.size : undefined,
+        dropIfSlow: opts?.dropIfSlow,
+        presenceVersion: opts?.stateVersion?.presence,
+        healthVersion: opts?.stateVersion?.health,
+      };
+      if (!isTargeted && clientsSent > 0) {
+        logMeta.minSeq = minSeq;
+        logMeta.maxSeq = maxSeq;
+      }
+      if (event === "agent") {
+        Object.assign(logMeta, summarizeAgentEventForWsLog(payload));
+      }
+      logWs("out", "event", logMeta);
     }
   };
 
