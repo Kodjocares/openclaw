@@ -8,6 +8,7 @@ import minimaxPlugin from "../../../extensions/minimax/index.js";
 import mistralPlugin from "../../../extensions/mistral/index.js";
 import moonshotPlugin from "../../../extensions/moonshot/index.js";
 import openAIPlugin from "../../../extensions/openai/index.js";
+import parallelPlugin from "../../../extensions/parallel/index.js";
 import perplexityPlugin from "../../../extensions/perplexity/index.js";
 import xaiPlugin from "../../../extensions/xai/index.js";
 import zaiPlugin from "../../../extensions/zai/index.js";
@@ -57,6 +58,7 @@ const bundledWebSearchPlugins: Array<RegistrablePlugin & { credentialValue: unkn
   { ...firecrawlPlugin, credentialValue: "fc-test" },
   { ...googlePlugin, credentialValue: "AIza-test" },
   { ...moonshotPlugin, credentialValue: "sk-test" },
+  { ...parallelPlugin, credentialValue: "par-test" },
   { ...perplexityPlugin, credentialValue: "pplx-test" },
   { ...xaiPlugin, credentialValue: "xai-test" },
 ];
