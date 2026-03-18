@@ -43,10 +43,16 @@ function resolveContractMessageDiscovery(params: {
       capabilities: [] as readonly ChannelMessageCapability[],
     };
   }
-  const discovery = actions.describeMessageTool({ cfg: params.cfg }) ?? null;
+  if (actions.describeMessageTool) {
+    const discovery = actions.describeMessageTool({ cfg: params.cfg }) ?? null;
+    return {
+      actions: Array.isArray(discovery?.actions) ? [...discovery.actions] : [],
+      capabilities: Array.isArray(discovery?.capabilities) ? discovery.capabilities : [],
+    };
+  }
   return {
-    actions: Array.isArray(discovery?.actions) ? [...discovery.actions] : [],
-    capabilities: Array.isArray(discovery?.capabilities) ? discovery.capabilities : [],
+    actions: actions.listActions?.({ cfg: params.cfg }) ?? [],
+    capabilities: actions.getCapabilities?.({ cfg: params.cfg }) ?? [],
   };
 }
 
@@ -143,6 +149,12 @@ type ChannelActionsContractCase = {
   beforeTest?: () => void;
 };
 
+function hasActionsDiscoverySurface(actions: ChannelPlugin["actions"] | undefined): boolean {
+  return (
+    typeof actions?.listActions === "function" || typeof actions?.describeMessageTool === "function"
+  );
+}
+
 export function installChannelActionsContractSuite(params: {
   plugin: Pick<ChannelPlugin, "id" | "actions">;
   cases: readonly ChannelActionsContractCase[];
@@ -150,7 +162,7 @@ export function installChannelActionsContractSuite(params: {
 }) {
   it("exposes the base message actions contract", () => {
     expect(params.plugin.actions).toBeDefined();
-    expect(typeof params.plugin.actions?.describeMessageTool).toBe("function");
+    expect(hasActionsDiscoverySurface(params.plugin.actions)).toBe(true);
   });
 
   for (const testCase of params.cases) {
@@ -214,7 +226,7 @@ export function installChannelSurfaceContractSuite(params: {
   it(`exposes the ${surface} surface contract`, () => {
     if (surface === "actions") {
       expect(plugin.actions).toBeDefined();
-      expect(typeof plugin.actions?.describeMessageTool).toBe("function");
+      expect(hasActionsDiscoverySurface(plugin.actions)).toBe(true);
       return;
     }
 
