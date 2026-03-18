@@ -17,6 +17,7 @@ Multi-image editing (up to 14 images):
 """
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -35,11 +36,86 @@ SUPPORTED_ASPECT_RATIOS = [
 ]
 
 
+def load_openclaw_config() -> dict | None:
+    """Load OpenClaw config from common locations, if present."""
+    candidate_paths = []
+
+    state_dir = os.environ.get("OPENCLAW_STATE_DIR")
+    if state_dir:
+        candidate_paths.append(Path(state_dir) / "openclaw.json")
+
+    candidate_paths.append(Path.home() / ".openclaw" / "openclaw.json")
+
+    seen = set()
+    for path in candidate_paths:
+        try:
+            resolved = path.expanduser().resolve()
+        except Exception:
+            resolved = path.expanduser()
+        key = str(resolved)
+        if key in seen:
+            continue
+        seen.add(key)
+        if not resolved.exists():
+            continue
+        try:
+            return json.loads(resolved.read_text())
+        except Exception:
+            continue
+
+    return None
+
+
+
+def get_api_key_from_config(config: dict | None) -> str | None:
+    """Read the Nano Banana Pro API key from OpenClaw config if available."""
+    if not isinstance(config, dict):
+        return None
+
+    # Current OpenClaw UI/config layout.
+    try:
+        value = config["skills"]["entries"]["nano-banana-pro"]["apiKey"]
+        if value:
+            return value
+    except Exception:
+        pass
+
+    try:
+        value = config["skills"]["entries"]["nano-banana-pro"]["env"]["GEMINI_API_KEY"]
+        if value:
+            return value
+    except Exception:
+        pass
+
+    # Compatibility with documented / alternate layouts.
+    try:
+        value = config["skills"]["nano-banana-pro"]["apiKey"]
+        if value:
+            return value
+    except Exception:
+        pass
+
+    try:
+        value = config["skills"]["nano-banana-pro"]["env"]["GEMINI_API_KEY"]
+        if value:
+            return value
+    except Exception:
+        pass
+
+    return None
+
+
+
 def get_api_key(provided_key: str | None) -> str | None:
-    """Get API key from argument first, then environment."""
+    """Get API key from argument first, then environment, then OpenClaw config."""
     if provided_key:
         return provided_key
-    return os.environ.get("GEMINI_API_KEY")
+
+    env_key = os.environ.get("GEMINI_API_KEY")
+    if env_key:
+        return env_key
+
+    return get_api_key_from_config(load_openclaw_config())
 
 
 def auto_detect_resolution(max_input_dim: int) -> str:
