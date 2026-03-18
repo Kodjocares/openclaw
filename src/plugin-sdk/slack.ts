@@ -31,7 +31,7 @@ export {
 export {
   listSlackDirectoryGroupsFromConfig,
   listSlackDirectoryPeersFromConfig,
-} from "../channels/plugins/directory-config.js";
+} from "../../extensions/slack/src/directory-config.js";
 export {
   looksLikeSlackTargetId,
   normalizeSlackMessagingTarget,
@@ -43,7 +43,7 @@ export {
 export {
   resolveSlackGroupRequireMention,
   resolveSlackGroupToolPolicy,
-} from "../channels/plugins/group-mentions.js";
+} from "../../extensions/slack/src/group-policy.js";
 export { SlackConfigSchema } from "../config/zod-schema.providers-core.js";
 export { buildComputedAccountStatusSnapshot } from "./status-helpers.js";
 
