@@ -2,6 +2,7 @@ import anthropicPlugin from "../../../extensions/anthropic/index.js";
 import bravePlugin from "../../../extensions/brave/index.js";
 import elevenLabsPlugin from "../../../extensions/elevenlabs/index.js";
 import firecrawlPlugin from "../../../extensions/firecrawl/index.js";
+import githubCopilotPlugin from "../../../extensions/github-copilot/index.js";
 import googlePlugin from "../../../extensions/google/index.js";
 import microsoftPlugin from "../../../extensions/microsoft/index.js";
 import minimaxPlugin from "../../../extensions/minimax/index.js";
@@ -9,6 +10,7 @@ import mistralPlugin from "../../../extensions/mistral/index.js";
 import moonshotPlugin from "../../../extensions/moonshot/index.js";
 import openAIPlugin from "../../../extensions/openai/index.js";
 import perplexityPlugin from "../../../extensions/perplexity/index.js";
+import qwenPortalAuthPlugin from "../../../extensions/qwen-portal-auth/index.js";
 import xaiPlugin from "../../../extensions/xai/index.js";
 import zaiPlugin from "../../../extensions/zai/index.js";
 import { createCapturedPluginRegistration } from "../captured-registration.js";
@@ -94,29 +96,58 @@ function buildCapabilityContractRegistry<T>(params: {
   });
 }
 
-export const providerContractRegistry: ProviderContractEntry[] = buildCapabilityContractRegistry({
-  plugins: [],
-  select: () => [],
+// Plugins with static imports that bypass jiti's CJS transform. jiti is
+// incompatible with vitest vmForks (Cannot set property require of VM context
+// which has only a getter) and can produce undefined exports for plugins whose
+// dependency chains re-import from the plugin SDK. These static imports call
+// plugin.register() synchronously via captureRegistrations, matching the same
+// approach used for the speech/media-understanding/image-generation registries.
+const staticBundledProviderPlugins: RegistrablePlugin[] = [
+  anthropicPlugin,
+  githubCopilotPlugin,
+  googlePlugin,
+  minimaxPlugin,
+  mistralPlugin,
+  moonshotPlugin,
+  openAIPlugin,
+  qwenPortalAuthPlugin,
+  xaiPlugin,
+  zaiPlugin,
+];
+
+const staticProviderEntries: ProviderContractEntry[] = buildCapabilityContractRegistry({
+  plugins: staticBundledProviderPlugins,
+  select: (captured) => captured.providers,
 });
 
-const loadedBundledProviderRegistry: ProviderContractEntry[] = resolvePluginProviders({
+// Supplement with jiti-loaded providers for bundled plugins not covered by the
+// static list above (e.g. amazon-bedrock, ollama, openrouter, and similar).
+const staticPluginIdSet = new Set(staticBundledProviderPlugins.map((p) => p.id));
+const jitiSupplementEntries: ProviderContractEntry[] = resolvePluginProviders({
   bundledProviderAllowlistCompat: true,
   bundledProviderVitestCompat: true,
   cache: false,
   activate: false,
 })
-  .filter((provider): provider is ProviderPlugin & { pluginId: string } =>
-    Boolean(provider.pluginId),
+  .filter(
+    (provider): provider is ProviderPlugin & { pluginId: string } =>
+      Boolean(provider.pluginId) && !staticPluginIdSet.has(provider.pluginId as string),
   )
   .map((provider) => ({
     pluginId: provider.pluginId,
     provider,
   }));
 
+export const providerContractRegistry: ProviderContractEntry[] = buildCapabilityContractRegistry({
+  plugins: [],
+  select: () => [],
+});
+
 providerContractRegistry.splice(
   0,
   providerContractRegistry.length,
-  ...loadedBundledProviderRegistry,
+  ...staticProviderEntries,
+  ...jitiSupplementEntries,
 );
 
 export const uniqueProviderContractProviders: ProviderPlugin[] = [
